@@ -214,8 +214,8 @@ except Exception as _sms_err:
 
 # Config
 SEQ_LENGTH = 21
-DEFAULT_LAT = 17.6868
-DEFAULT_LON = 83.2185
+DEFAULT_LAT = 17.7138
+DEFAULT_LON = 83.2750
 
 # 7 Places in Visakhapatnam — with location-specific AQI characteristics
 # aqi_multiplier: reflects real-world pollution profile of each area
@@ -240,9 +240,9 @@ def get_location_multiplier(lat, lon):
         if dist < best_dist:
             best_dist = dist
             best_name = name
-    if best_name and best_dist < 0.1:
+    if best_name and best_dist < 0.015:
         return LOCATIONS[best_name]['aqi_mult'], LOCATIONS[best_name]['type'], best_name
-    return 1.0, "Unknown", "Custom"
+    return 1.0, "Hyper-Local", "Custom"
 
 def fetch_air_quality(lat, lon):
     """
@@ -677,9 +677,9 @@ def get_hourly(date_str):
             return jsonify(result)
 
         # For future/forecast dates (where sel is empty), generate diurnal curve from daily forecast
-        lat = request.args.get('lat', DEFAULT_LAT)
-        lon = request.args.get('lon', DEFAULT_LON)
-        loc_key = f"{lat}_{lon}"
+        lat = float(request.args.get('lat', DEFAULT_LAT))
+        lon = float(request.args.get('lon', DEFAULT_LON))
+        loc_key = f"{round(lat, 4)}_{round(lon, 4)}"
         
         with forecast_lock:
             # Look up the forecasted day
@@ -1025,6 +1025,74 @@ def get_locations():
     """Return the 7 Visakhapatnam monitoring station locations."""
     return jsonify(LOCATIONS)
 
+@app.route('/geocode', methods=['GET'])
+def geocode_location():
+    """Search locations via local stations, Open-Meteo Geocoding API, and OSM Nominatim fallback."""
+    query = request.args.get('q', '').strip()
+    if len(query) < 2:
+        return jsonify({'results': []})
+
+    results = []
+    q_lower = query.lower()
+    for name, loc in LOCATIONS.items():
+        if q_lower in name.lower():
+            results.append({
+                'name': name,
+                'subtitle': f"Visakhapatnam • {loc['type']}",
+                'lat': loc['lat'],
+                'lon': loc['lon'],
+                'is_station': True
+            })
+
+    try:
+        r = requests.get(
+            "https://geocoding-api.open-meteo.com/v1/search",
+            params={'name': query, 'count': 6, 'language': 'en', 'format': 'json'},
+            timeout=6
+        )
+        if r.status_code == 200:
+            for item in r.json().get('results', []):
+                parts = [p for p in [item.get('admin1'), item.get('country')] if p]
+                results.append({
+                    'name': item.get('name', query),
+                    'subtitle': ', '.join(parts) if parts else 'Global Location',
+                    'lat': float(item['latitude']),
+                    'lon': float(item['longitude']),
+                    'is_station': False
+                })
+    except Exception as e:
+        print(f"Open-Meteo geocoding failed: {e}")
+
+    if not results:
+        try:
+            r = requests.get(
+                "https://nominatim.openstreetmap.org/search",
+                params={'q': query, 'format': 'json', 'limit': 5},
+                headers={'User-Agent': 'EcoGlance-Weather-App/1.0'},
+                timeout=6
+            )
+            if r.status_code == 200:
+                for item in r.json():
+                    display = item.get('display_name', query)
+                    short_name = display.split(',')[0].strip() or query
+                    subtitle = ', '.join([p.strip() for p in display.split(',')[1:3]])
+                    results.append({
+                        'name': short_name,
+                        'subtitle': subtitle or 'Map Location',
+                        'lat': float(item['lat']),
+                        'lon': float(item['lon']),
+                        'is_station': False
+                    })
+        except Exception as e:
+            print(f"Nominatim geocoding fallback failed: {e}")
+
+    # Deduplicate nearby coordinates
+    deduped = []
+    for item in results:
+        if not any(abs(x['lat'] - item['lat']) < 0.005 and abs(x['lon'] - item['lon']) < 0.005 for x in deduped):
+            deduped.append(item)
+    return jsonify({'results': deduped[:8]})
+
 @app.route('/predict', methods=['GET'])
 def predict():
     try:
@@ -1036,14 +1104,18 @@ def predict():
         method = request.args.get('method', 'mc_dropout')
         lat = float(request.args.get('lat', DEFAULT_LAT))
         lon = float(request.args.get('lon', DEFAULT_LON))
+        custom_name = request.args.get('name', '').strip()[:80]
         
         # 1. Caching Check (Method-specific)
-        cache_key = f'forecast_{method}_{lat}_{lon}'
+        cache_key = f'forecast_{method}_{round(lat, 4)}_{round(lon, 4)}'
         with forecast_cache['lock']:
             now = time.time()
             if forecast_cache.get(cache_key) and (now - forecast_cache.get(f'{cache_key}_time', 0) < CACHE_DURATION):
                 print(f"Serving {method} from cache.")
-                return jsonify(forecast_cache[cache_key])
+                cached = dict(forecast_cache[cache_key])
+                if cached.get('location_name') == 'Custom' and custom_name:
+                    cached['location_name'] = custom_name
+                return jsonify(cached)
 
         # 2. Data Fetching & Preparation
         if LOCAL_DATA_ONLY:
@@ -1284,7 +1356,7 @@ def predict():
                     day[k] = round(float(v), 2)
 
         # Cache the forecasts to feed the hourly diurnal model
-        loc_key = f"{lat}_{lon}"
+        loc_key = f"{round(lat, 4)}_{round(lon, 4)}"
         with forecast_lock:
             if loc_key not in latest_daily_forecast:
                 latest_daily_forecast[loc_key] = {}
@@ -1370,10 +1442,14 @@ def predict():
         aqi_value = calculate_india_aqi_from_pm25(pm25)
         aqi_status, aqi_color = get_aqi_status_and_color(aqi_value)
         
+        resolved_name = custom_name if (loc_name == 'Custom' and custom_name) else loc_name
+
         response = {
             'prediction_date': main_pred['date'].strftime('%Y-%m-%d'),
-            'location_name': loc_name,
+            'location_name': resolved_name,
             'location_type': loc_type,
+            'lat': round(lat, 5),
+            'lon': round(lon, 5),
             'data': main_pred,
             'aq_mult': aq_mult, # Explicitly include mult for frontend sync
             'aqi': {

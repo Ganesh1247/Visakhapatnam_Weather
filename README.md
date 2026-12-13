@@ -10,10 +10,13 @@ pinned: false
 
 # EcoGlance - Air Quality & Weather Forecasting System
 
+[![Live Website](https://img.shields.io/badge/Live%20Website-EcoGlance%20HF%20Space-06b6d4?style=for-the-badge&logo=huggingface&logoColor=white)](https://ganeshkoilada-ecoglance.hf.space/)
 ![Python](https://img.shields.io/badge/Python-3.8%2B-blue)
 ![Flask](https://img.shields.io/badge/Flask-2.0%2B-green)
 ![TensorFlow](https://img.shields.io/badge/TensorFlow-2.0%2B-orange)
 ![XGBoost](https://img.shields.io/badge/XGBoost-1.0%2B-red)
+
+🌐 **Live Website:** [EcoGlance | AI Weather & Air Quality](https://ganeshkoilada-ecoglance.hf.space/)
 
 EcoGlance is a sophisticated air quality and weather forecasting application that leverages hybrid machine learning models (LSTM + XGBoost) and uncertainty quantification techniques (MC Dropout, Conformal Prediction, Quantile Regression) to provide accurate and reliable environmental predictions.
 
@@ -104,6 +107,8 @@ For detailed deployment instructions and limitations, see [`RENDER_DEPLOYMENT.md
 **Upgrade to paid plan (~$7/month)** to enable persistent storage and keep user data across deployments.
 
 ### Auto-Deploy to Hugging Face Space from GitHub
+
+- **Live Deployment:** [https://ganeshkoilada-ecoglance.hf.space/](https://ganeshkoilada-ecoglance.hf.space/)
 
 This repo includes GitHub Actions workflow at `.github/workflows/hf-auto-deploy.yml`.
 
